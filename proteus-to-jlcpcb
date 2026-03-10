@@ -1,0 +1,110 @@
+#!/usr/bin/env python
+
+# Fix BOM
+# -------
+# - Value -> Comment
+# - References -> Designator
+# - Remove Category
+# - Remove Quantity
+# - Order: Comment/Designator/Footprint/LCSC Part #
+
+# Fix CPL
+# -------
+# - X -> Mid X
+# - Y -> Mid Y
+
+import argparse
+import csv
+import os
+import sys
+import re
+
+
+EXTENSION = ".csv"
+REMOVES = ("Category", "Quantity")
+
+
+def natural(ref):
+    m = re.match(r"([A-Za-z]+)(\d+)", ref)
+    if m:
+        return (m.group(1), int(m.group(2)))
+    return (ref, 0)
+
+
+def bom(filename):
+    reader = csv.DictReader(open(filename + EXTENSION, "r"), delimiter=",")
+    rows = []
+    fields = [f for f in reader.fieldnames if f not in REMOVES]
+
+    for row in reader:
+        references = [r.strip() for r in row["References"].split(",")]
+
+        for reference in references:
+            r = {k: v for k, v in row.items() if k in fields}
+            r["References"] = reference
+            rows.append(r)
+
+    rows.sort(key=lambda r: natural(r["References"]))
+
+    writer = csv.DictWriter(open(filename + ".fixed" + EXTENSION, "w"), fields)
+    writer.writeheader()
+    writer.writerows(rows)
+
+
+def pnp(filename):
+    rows = []
+    renames = {}
+    lines = []
+    renames = { "Part ID": "Designator", "X": "Mid X", "Y": "Mid Y" }
+    fields = ["Designator", "Layer", "Rotation", "Mid X", "Mid Y"]
+
+    with open(filename + EXTENSION) as f:
+        for line in f:
+            if line.startswith("Fields:"):
+                original = [x.strip() for x in line.split(":", 1)[1].split(",")]
+
+                renames = {k: renames.get(k, k) for k in original}
+
+            elif line.startswith('"'):
+                lines.append(line)
+                break
+
+        for line in f:
+            lines.append(line)
+
+    reader = csv.DictReader(lines, fieldnames=renames.keys())
+
+    for row in reader:
+        row = { renames[k]: v for k, v in row.items() }
+
+        if row.get("Layer") == "BOT":
+            row["Layer"] = "BOTTOM"
+
+        row = {k: row[k] for k in fields}
+
+        rows.append(row)
+
+    rows.sort(key=lambda r: natural(r["Designator"]))
+
+    with open(filename + ".fixed" + EXTENSION, "w") as f:
+        writer = csv.DictWriter(f, fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+parser = argparse.ArgumentParser()
+
+parser.add_argument("-i", "--input", metavar="FILE", required=True)
+
+args = parser.parse_args()
+
+filename, extension = os.path.splitext(args.input)
+
+if extension != EXTENSION:
+    sys.exit(f"ERROR: '{args.input}' - only '{EXTENSION}' supported")
+
+with open(args.input, "r") as f:
+    if "LABCENTER PROTEUS PICK AND PLACE FILE" in f.readline():
+        pnp(filename)
+    else:
+        bom(filename)
